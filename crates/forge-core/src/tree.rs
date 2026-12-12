@@ -161,6 +161,9 @@ fn apply_level(
         } else {
             match base_tree.get(&name) {
                 Some(e) if e.kind == EntryKind::Tree => Some(e.id),
+                // Nothing exists below a blob. Pruning an empty subtree
+                // for these tombstones would remove the blob itself.
+                Some(_) if sub.values().all(Option::is_none) => continue,
                 _ => None,
             }
         };
@@ -337,6 +340,17 @@ mod apply_tests {
         assert_eq!(sub2.entries.len(), 1);
         assert_eq!(sub2.entries[0].name, "b.txt");
         assert!(sub2.entries[0].exec);
+    }
+
+    /// I19/I22: deleting an absent descendant must fold to the pinned
+    /// tree, not delete the file that makes the descendant absent.
+    #[test]
+    fn tombstone_below_a_blob_preserves_the_blob() {
+        let store = Mem(Mutex::new(HashMap::new()));
+        let files = Overlay::from([("file".into(), Some((ObjectId([1; 32]), true)))]);
+        let base = apply_overlay(None, &files, &store).unwrap();
+        let delete = Overlay::from([("file/absent".into(), None)]);
+        assert_eq!(apply_overlay(Some(base), &delete, &store).unwrap(), base);
     }
 
     #[test]

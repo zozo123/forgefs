@@ -309,7 +309,7 @@ fn a_read_through_a_second_read_write_mount_does_not_wedge_the_session() {
     );
 }
 
-/// I19. `insert_mount` is `INSERT OR REPLACE` on (ns, path) while the overlay
+/// I19. `insert_mount` upserts on (ns, path) while the overlay
 /// is keyed on (ns, mount path), so re-mounting a path used to re-aim
 /// everything staged under it at another ref with no refusal, warning, or
 /// discard. The mount row now records the spec the overlay was staged against,
@@ -553,4 +553,21 @@ fn i21_an_authorised_read_never_wedges_a_session() {
     // so `abandon` retires it without discarding work.
     f.abandon_session(&root, &ns, false)
         .expect("a session with nothing staged must be retirable");
+}
+
+/// I5/I8/I19: repeating a mount must not silently rebase a staged edit
+/// over another writer's update to the same file.
+#[test]
+fn same_spec_remount_keeps_the_pin_under_staged_work() {
+    let (_d, f, root) = diverged();
+    let ns = f.session_open(&root, "base").unwrap();
+    f.mount(&root, &ns, "/w", "ref:other", true).unwrap();
+    f.write(&root, &ns, "/w/a.txt", b"mine", false).unwrap();
+    seed(&f, &root, "other", "/a.txt", b"theirs");
+
+    f.mount(&root, &ns, "/w", "ref:other", true).unwrap();
+    let result = f.checkin(&root, &ns, "/w", "mine").unwrap();
+    assert!(matches!(result, CasResult::Forked { .. }), "{result:?}");
+    assert_eq!(read_ref(&f, &root, "other", "/a.txt"), b"theirs");
+    assert_eq!(f.read(&root, &ns, "/w/a.txt").unwrap(), b"mine");
 }

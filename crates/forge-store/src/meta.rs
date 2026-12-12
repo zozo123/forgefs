@@ -544,7 +544,15 @@ pub struct MountRow {
     pub base_oid: Option<ObjectId>,
 }
 
-#[derive(Clone, Debug)]
+/// I22: exact inputs of one overlay fold that reproduced its pinned tree.
+pub struct NoopMount<'a> {
+    pub path: &'a str,
+    pub spec: &'a str,
+    pub pin: ObjectId,
+    pub rows: Vec<OverlayRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlayRow {
     pub path: String,
     pub blob_oid: Option<ObjectId>,
@@ -3701,20 +3709,78 @@ impl Meta {
         Ok(())
     }
 
+    /// Single-mount cleanup. For a namespace-wide I22 check use
+    /// `complete_checked_noop_session` with the rows actually folded.
     pub fn complete_noop_session(
         &self,
         ns_id: &str,
         mount_path: &str,
         pinned: ObjectId,
     ) -> Result<()> {
+        self.finish_noop_session(ns_id, mount_path, pinned, None)
+    }
+
+    /// I22: consume exactly the rows accounted for by a namespace-wide Noop.
+    /// Only the named mount completes its observation epoch (I9).
+    pub fn complete_checked_noop_session(
+        &self,
+        ns_id: &str,
+        named: &NoopMount<'_>,
+        others: &[NoopMount<'_>],
+    ) -> Result<()> {
+        self.finish_noop_session(ns_id, named.path, named.pin, Some((named, others)))
+    }
+
+    fn finish_noop_session(
+        &self,
+        ns_id: &str,
+        mount_path: &str,
+        pinned: ObjectId,
+        checked: Option<(&NoopMount<'_>, &[NoopMount<'_>])>,
+    ) -> Result<()> {
         let mut conn = self.write.lock();
         let txn_timer = self.txn_timer();
         let tx = self.begin_tx(&mut conn)?;
-        tx.execute(
-            "DELETE FROM overlay WHERE ns_id=?1 AND mount=?2",
-            params![ns_id, mount_path],
-        )
-        .map_err(map_sql)?;
+        if let Some((named, others)) = checked {
+            // The folds ran outside the writer transaction. Counts alone miss
+            // an overwrite (even an exec-bit change). Roll back every delete
+            // on a changed mount, changed row or newly staged mount (I18).
+            let changed = || Error::Busy(format!("session {ns_id} changed during no-op checkin"));
+            for m in std::iter::once(named).chain(others) {
+                let same_pin: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM mounts WHERE ns_id=?1 AND path=?2
+                         AND spec=?3 AND mode='rw' AND base_oid=?4)",
+                        params![ns_id, m.path, m.spec, m.pin.as_bytes().as_slice()],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_sql)?;
+                if !same_pin || Self::overlay_list_on(&tx, ns_id, m.path)? != m.rows {
+                    return Err(changed());
+                }
+                tx.execute(
+                    "DELETE FROM overlay WHERE ns_id=?1 AND mount=?2",
+                    params![ns_id, m.path],
+                )
+                .map_err(map_sql)?;
+            }
+            let remaining: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM overlay WHERE ns_id=?1)",
+                    [ns_id],
+                    |r| r.get(0),
+                )
+                .map_err(map_sql)?;
+            if remaining {
+                return Err(changed());
+            }
+        } else {
+            tx.execute(
+                "DELETE FROM overlay WHERE ns_id=?1 AND mount=?2",
+                params![ns_id, mount_path],
+            )
+            .map_err(map_sql)?;
+        }
         Self::repin_mount_tx(&tx, ns_id, mount_path, pinned)?;
         if mount_path == "/" {
             let n = tx
@@ -4047,9 +4113,16 @@ impl Meta {
         mode: &str,
         base_oid: Option<ObjectId>,
     ) -> Result<()> {
+        // I19: repeating a writable mount with staged rows is idempotent.
+        // Test for rows in the upsert itself: a newer head must not become
+        // the CAS expectation for edits made against the previous pin.
         let conn = self.write.lock();
         conn.execute(
-            "INSERT OR REPLACE INTO mounts (ns_id, path, spec, mode, base_oid) VALUES (?1,?2,?3,?4,?5)",
+            "INSERT INTO mounts (ns_id, path, spec, mode, base_oid) VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT(ns_id, path) DO UPDATE SET
+               spec=excluded.spec, mode=excluded.mode, base_oid=excluded.base_oid
+             WHERE NOT (mounts.mode='rw' AND excluded.mode='rw' AND mounts.spec=excluded.spec
+                        AND EXISTS(SELECT 1 FROM overlay WHERE ns_id=?1 AND mount=?2))",
             params![
                 ns_id,
                 path,
@@ -4285,9 +4358,12 @@ impl Meta {
     }
 
     pub fn overlay_list(&self, ns_id: &str, mount: &str) -> Result<Vec<OverlayRow>> {
-        let conn = self.read_conn();
+        Self::overlay_list_on(&self.read_conn(), ns_id, mount)
+    }
+
+    fn overlay_list_on(conn: &Connection, ns_id: &str, mount: &str) -> Result<Vec<OverlayRow>> {
         let mut stmt = conn
-            .prepare("SELECT path, blob_oid, exec FROM overlay WHERE ns_id=?1 AND mount=?2")
+            .prepare("SELECT path, blob_oid, exec FROM overlay WHERE ns_id=?1 AND mount=?2 ORDER BY path")
             .map_err(map_sql)?;
         let rows = stmt
             .query_map(params![ns_id, mount], |r| {
