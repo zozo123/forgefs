@@ -69,4 +69,6 @@ first; also AGENTS.md and INVARIANTS.md before changing ForgeFS itself.
 [Reference](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md) (worked example, [limits](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#limits), [crate map](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#layout)) · [CLI ABI](CLI_ABI.md) · [Invariants](INVARIANTS.md) · [Format](https://github.com/zozo123/forgefs/blob/main/FORMAT.md) · [Security](https://github.com/zozo123/forgefs/blob/main/SECURITY.md) · [Contributor rules](https://github.com/zozo123/forgefs/blob/main/AGENTS.md).
 Crates: `forge-types` `forge-core` `forge-store` (objects) · `forge-cap` `forge-ns` (authority) · `forge-merge` `forge-protocol` `forge-api` `forge-cli` (integration).
 
+Sibling: [CrystalFab](https://github.com/zozo123/crystalfab) — the evidence-gated agent factory (liquid inside, crystal out, human promotes).
+
 Apache-2.0, see [LICENSE](LICENSE).
