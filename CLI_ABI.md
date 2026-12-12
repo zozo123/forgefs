@@ -64,7 +64,7 @@ Neither verb introduces an exit code. Both map onto the table above.
 | `checkin --mount <path>` naming no mount of this session, including a path that merely lies INSIDE one | 1 |
 | `checkin --mount <path>` published (`updated`) or lost the CAS and forked (`forked`) | 0 |
 | `checkin --mount <path>` had nothing to publish and the session holds nothing anywhere (`noop`) | 0 |
-| `checkin --mount <path>` had nothing to publish while another mount holds staged entries (I22) | 1 |
+| `checkin --mount <path>` had nothing to publish while another mount holds staged work (I22) | 1 |
 | `checkin` on a read-only mount, or on a ref the capability may not write | 1 |
 | `checkin` of a mount whose ref is protected (unreachable through `mount` since I20 refuses that mount; the fail-closed floor for a pre-I20 catalog row) | 1 |
 | `checkin` refused for a stale observation | 4 |
@@ -93,7 +93,9 @@ slash and a missing leading slash name the same mount.
 
 A `noop` is therefore a strong statement and callers may rely on it: it means the
 session holds no staged work anywhere, not merely that the named mount staged
-nothing. Staged work is a property of the namespace, not of one mount -- `forge
+nothing. Rows that fold to their own mount's pinned tree are not work: a
+`noop` consumes them across the session without clearing other mounts' reads.
+Staged work is a property of the namespace, not of one mount -- `forge
 abandon session` counts overlay rows across all of them -- so a checkin that
 folded only `/` used to answer `noop` with exit 0 for a session whose work sat
 under some other read-write mount, and `abandon` then refused the same session as

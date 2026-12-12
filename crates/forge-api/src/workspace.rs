@@ -13,6 +13,7 @@ use forge_ns::{
     longest_mount, ls as ns_ls, normalize_abs, overlay_map, parse_spec, rel_of, resolve, Mode,
     Mount, Resolved, Spec,
 };
+use forge_store::meta::NoopMount;
 use forge_store::{sanitize_agent, Observed, Store};
 use forge_types::{CasResult, EntryKind, Error, ObjectId, ObjectType, Result};
 use std::collections::btree_map::Entry;
@@ -171,7 +172,7 @@ impl Forge {
 
     /// Refuse a re-mount that would change where already-staged work lands.
     ///
-    /// `insert_mount` is `INSERT OR REPLACE` on (ns, path) while the overlay is
+    /// `insert_mount` upserts on (ns, path) while the overlay is
     /// keyed on (ns, mount path), so before I19 re-mounting a path at a
     /// different ref silently re-aimed everything staged under it at that other
     /// ref: no refusal, no warning, no discard. The mount row now records the
@@ -612,8 +613,8 @@ impl Forge {
             // Only work that EXISTS may block a "there was nothing to do".
             // An overlay entry that folds to its own mount's base -- a delete
             // of a path that mount does not have, a write of bytes already
-            // there -- is a ROW, not work, and `abandon --discard` is the only
-            // thing that ever cared about the difference.
+            // there -- is a ROW, not work. Consume those rows on success so
+            // `abandon` can retire the session without a discard.
             //
             // Counting rows instead wedges the session all of whose mounts
             // hold only such rows: every checkin lands here, every one refuses
@@ -621,20 +622,14 @@ impl Forge {
             // because rows exist, and the escape this diagnostic advises can
             // never be taken (I21). `model_composition.rs` found that; the
             // regression test is `checkin_staged_work.rs`.
-            let stranded: Vec<(String, u64)> = self
-                .store
-                .meta
-                .overlay_mounts_outside(ns, &m.path)?
-                .into_iter()
-                .map(|(other, count)| {
-                    let real = self.mount_overlay_changes_its_base(ns, &other, &mounts, &batch)?;
-                    Ok((other, count, real))
-                })
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .filter(|(_, _, real)| *real)
-                .map(|(other, count, _)| (other, count))
-                .collect();
+            let mut redundant = Vec::new();
+            let mut stranded = Vec::new();
+            for (other, count) in self.store.meta.overlay_mounts_outside(ns, &m.path)? {
+                match self.redundant_overlay(ns, &other, &mounts, &batch)? {
+                    Some(folded) => redundant.push(folded),
+                    None => stranded.push((other, count)),
+                }
+            }
             if !stranded.is_empty() {
                 let named = stranded
                     .iter()
@@ -657,7 +652,15 @@ impl Forge {
                 )));
             }
             batch.finish()?;
-            self.store.meta.complete_noop_session(ns, &m.path, pin)?;
+            let named = NoopMount {
+                path: &m.path,
+                spec: &m.spec,
+                pin,
+                rows: ov_rows,
+            };
+            self.store
+                .meta
+                .complete_checked_noop_session(ns, &named, &redundant)?;
             return Ok(CasResult::Noop {
                 name: ref_name,
                 oid: row.oid,
@@ -735,38 +738,31 @@ impl Forge {
         Ok(result)
     }
 
-    /// Does the overlay staged under `path` fold to anything other than that
-    /// mount's own base?
-    ///
-    /// I22 asks whether the session holds WORK, not whether it holds rows, and
-    /// the two differ exactly when an overlay entry reproduces what the base
-    /// already has. Answering it costs one fold per other mount, on the `Noop`
-    /// path only -- the path that was about to do nothing anyway.
-    ///
-    /// Fails SAFE in both unusual directions: a mount this session does not
-    /// have, or a read-write mount with no pin, counts as holding work, so an
-    /// unexpected shape produces a refusal that names it rather than a silent
-    /// `Noop` over it.
-    fn mount_overlay_changes_its_base(
+    /// I22: retain the exact fold inputs for transactional cleanup only if
+    /// the overlay reproduces the mount's own base. A missing mount or pin
+    /// cannot prove a no-op, so the refusal must name it as staged work.
+    fn redundant_overlay<'a>(
         &self,
         ns: &str,
         path: &str,
-        mounts: &[Mount],
+        mounts: &'a [Mount],
         batch: &impl forge_core::tree::TreeStore,
-    ) -> Result<bool> {
-        let Some(om) = mounts.iter().find(|x| x.path == path) else {
-            return Ok(true);
+    ) -> Result<Option<NoopMount<'a>>> {
+        let Some(m) = mounts.iter().find(|x| x.path == path && x.mode == Mode::Rw) else {
+            return Ok(None);
         };
-        let Some(base) = om.base_oid else {
-            return Ok(true);
+        let Some(pin) = m.base_oid else {
+            return Ok(None);
         };
         let rows = self.store.meta.overlay_list(ns, path)?;
-        if rows.is_empty() {
-            return Ok(false);
-        }
-        let base_tree = self.store.get_commit(base)?.tree;
+        let base_tree = self.store.get_commit(pin)?.tree;
         let folded = apply_overlay(Some(base_tree), &overlay_map(&rows), batch)?;
-        Ok(folded != base_tree)
+        Ok((folded == base_tree).then_some(NoopMount {
+            path: &m.path,
+            spec: &m.spec,
+            pin,
+            rows,
+        }))
     }
 
     /// Re-validate every recorded observation against the tree the mount that
