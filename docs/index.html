@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForgeFS — Isolated workspaces for concurrent coding agents</title>
+<meta name="description" content="ForgeFS gives coding agents isolated workspaces in one repository. Its Rust CLI checks for stale reads, preserves competing edits and verifies signed snapshots.">
+<meta name="author" content="Yossi Eliaz">
+<link rel="canonical" href="https://zozo123.github.io/forgefs/">
+<link rel="describedby" href="llms.txt">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ForgeFS — Isolated workspaces for concurrent coding agents">
+<meta property="og:description" content="When two agents race to update the same ref, one advances it and the other gets a fork. ForgeFS keeps both contributions.">
+<meta property="og:url" content="https://zozo123.github.io/forgefs/">
+<meta property="og:image" content="https://repository-images.githubusercontent.com/1342666810/df2931b3-2c25-4549-954e-73ea5114ba2e">
+<meta property="og:image:alt" content="ForgeFS CLI showing a successful update, a fork and a checkin refused for a stale read.">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context":"https://schema.org",
+  "@type":"SoftwareApplication",
+  "name":"ForgeFS",
+  "url":"https://zozo123.github.io/forgefs/",
+  "description":"Isolated, auditable workspaces for concurrent coding agents.",
+  "applicationCategory":"DeveloperApplication",
+  "operatingSystem":["Linux","macOS"],
+  "author":{"@type":"Person","name":"Yossi Eliaz","url":"https://github.com/zozo123"},
+  "license":"https://www.apache.org/licenses/LICENSE-2.0",
+  "isBasedOn":{"@type":"SoftwareSourceCode","codeRepository":"https://github.com/zozo123/forgefs","programmingLanguage":"Rust"}
+}
+</script>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.55 system-ui,sans-serif;max-width:44rem;margin:0 auto;padding:1.5rem 1.25rem}
+h1{font-size:2.6rem;margin:.2em 0}.tag{font-size:1.2rem;opacity:.85}code{background:rgba(127,127,127,.18);padding:.1em .35em;border-radius:.3em}
+pre{font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere;background:rgba(127,127,127,.12);padding:1rem;border-radius:.6rem}a{color:inherit}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem}.card{border:1px solid rgba(127,127,127,.35);border-radius:.8rem;padding:1rem}
+</style>
+</head>
+<body>
+<p>⚒️ Rust CLI · pre-1.0 · Apache-2.0</p>
+<h1>ForgeFS</h1>
+<p class="tag">Isolated, auditable workspaces for concurrent coding agents.</p>
+<div class="grid">
+<div class="card"><strong>Snapshots</strong><br>Each read-write mount pins its own snapshot. The agent stages changes on top of it.</div>
+<div class="card"><strong>Compare-and-swap</strong><br>A checkin that loses the race to update a ref keeps its changes in a fork.</div>
+<div class="card"><strong>Recorded reads</strong><br>Read-only mounts can follow live refs. If a file you read there now differs, ForgeFS refuses the checkin.</div>
+<div class="card"><strong>Sealed snapshots</strong><br><code>forge verify</code> checks the Ed25519 signature and rehashes the data from disk.</div>
+</div>
+<h2>Install</h2>
+<p>Download <a href="https://github.com/zozo123/forgefs/releases">Linux or macOS binaries</a> or build from <code>main</code>:</p>
+<pre>cargo install --locked --git https://github.com/zozo123/forgefs forge-cli
+forge --version</pre>
+<h2>Limits</h2>
+<p>Single node, Unix only. No kernel or FUSE mount. ForgeFS is not a POSIX filesystem or a Git backend.
+For one agent and one checkout, Git is simpler.</p>
+<p><a href="https://github.com/zozo123/forgefs">GitHub</a> ·
+<a href="https://github.com/zozo123/forgefs/blob/main/INVARIANTS.md">Invariants I1–I25</a> ·
+<a href="https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#a-worked-example">Two-agent walkthrough</a></p>
+<p>By <a href="https://github.com/zozo123">Yossi Eliaz</a>.</p>
+</body>
+</html>

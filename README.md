@@ -2,50 +2,65 @@
 
 **Isolated, auditable workspaces for concurrent coding agents. Built in Rust.**
 
-Each agent works from a pinned snapshot. Publishing is compare-and-swap: one agent advances a ref,
-a loser's work is kept in an explicit fork, and stale reads refuse checkin instead of silently
-merging against moved dependencies. Releases are ed25519-sealed snapshots verified from disk.
-
-Pre-1.0 · single node · Unix only · not a kernel/FUSE mount · not a Git backend.
-For one agent and one checkout, Git is simpler.
+Agents work in isolated sessions whose mounts are pinned to a snapshot, and publish by compare-and-swap:
+one agent advances the ref, a loser's work is kept in an explicit fork, and a checkin is refused if
+anything the agent *read* has since moved. Content-addressed (BLAKE3), with ed25519-sealed releases.
+A CLI (or local daemon), not a FUSE mount or a Git backend. For one agent and one checkout, Git is simpler.
 
 ## Install
 
-Release v0.4.0 (Linux/macOS, x86-64/ARM64) — see
-[releases](https://github.com/zozo123/forgefs/releases) for tarballs + SHA256SUMS, or build main:
-
+v0.4.0 for Linux and macOS, x86-64 and ARM64 (no Windows):
 ```bash
-cargo install --locked --git https://github.com/zozo123/forgefs forge-cli
-forge --version
+V=0.4.0; T=x86_64-unknown-linux-gnu; U=https://github.com/zozo123/forgefs/releases/download/v$V
+curl -fsSLO "$U/forge-$V-$T.tar.gz" -O "$U/SHA256SUMS" && sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf forge-$V-$T.tar.gz && sudo install forge-$V-$T/forge /usr/local/bin/ && forge --version
 ```
+Other `T`: `aarch64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin` (macOS: `shasum -a 256`).
+Or build `main` (Rust 1.89+, a C compiler): `cargo install --locked --git https://github.com/zozo123/forgefs forge-cli`.
 
 ## Try it
 
+Two agents race to publish `work`, then one reads a dependency that moves. In an empty directory:
 ```bash
-forge init ./demo
-export FORGE_DIR="$PWD/demo" FORGE_CAP="$PWD/demo/.forge/keys/root.cap"
-forge import --ref work ./app
+mkdir -p app dep && echo v1 > app/main.txt && echo 'API = 1' > dep/api.txt
+forge init ./demo && export FORGE_DIR="$PWD/demo" FORGE_CAP="$PWD/demo/.forge/keys/root.cap"
+forge import --ref work ./app && forge import --ref deps ./dep
 A=$(forge session open --from=work); forge mount --ns "$A" / ref:work --rw
-forge write --ns "$A" /a.txt --text hello
-forge checkin --ns "$A" -m hello
-forge fsck --full
+B=$(forge session open --from=work); forge mount --ns "$B" / ref:work --rw
+forge write --ns "$A" /a.txt --text alice; forge checkin --ns "$A" -m alice
+forge write --ns "$B" /b.txt --text bob; forge checkin --ns "$B" -m bob; echo "exit $?"
+forge mount --ns "$A" /vendor ref:deps; forge read --ns "$A" /vendor/api.txt
+echo 'API = 2' > dep/api.txt && forge import --ref deps ./dep
+forge write --ns "$A" /a.txt --text v2; forge checkin --ns "$A" -m v2; echo "exit $?"
 ```
-
-Full two-agent walkthrough, costs, and limits: [docs/REFERENCE.md](docs/REFERENCE.md).
+Alice: `updated work`. Bob: `forked work -> heads/agents/anon/forks/work/…`, exit 0 (lost the race, work
+kept). Alice again: `stale observation of /vendor:/api.txt`, exit 4, though she wrote only `/a.txt`.
 
 ## For agents
 
 ```text
-Load ForgeFS from https://github.com/zozo123/forgefs — clone it, then read README.md,
-AGENTS.md, INVARIANTS.md, CLI_ABI.md, and docs/REFERENCE.md in full before acting.
-You are one session pinned to a snapshot: read through your mount, write to your overlay,
-check in with compare-and-swap. A lost CAS forks your work; a stale read refuses checkin.
-Never overwrite another agent's ref, never widen your capability, never hide a conflict.
-Name the invariant (I1–I25) your change touches. Evidence over claims.
+Use ForgeFS (https://github.com/zozo123/forgefs) as your workspace. Read README.md and CLI_ABI.md
+first; also AGENTS.md and INVARIANTS.md before changing ForgeFS itself.
+- Use only the capability you were granted (forge grant ... --agent <you>), never root.cap.
+- Own session: forge session open --from=<ref>; forge mount --ns <s> / ref:<ref> --rw; read/write;
+  forge checkin --ns <s> -m <msg>.
+- Trust exit codes, not prose. 0 plus "forked <ref> -> <fork>": you lost the race, work is in the fork;
+  report it. 4: something you read moved; re-read, re-check, check in again. 3: busy, retry.
+  1: denied or bad input; do not escalate. 2 or 5: stop and tell the operator.
+- Never delete or overwrite another agent's ref, widen a capability, or hide a conflict.
 ```
+
+## Limits
+
+- Pre-1.0. Single node, Unix only, no replication. Not POSIX: symlinks refused, only the exec bit kept.
+- Whole blobs must fit in memory; one object is one file (size disks by inodes). Power loss is modelled, not proven.
+- Slower than Git: 131.4 ops/s via the CLI vs 344.9 for Git worktrees, 32 agents on one VM ([costs](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#what-it-costs)).
+- Docs on `main` may name verbs v0.4.0 lacks (`resolve`, `handoff`, `receipt`): [v0.4.0 docs](https://github.com/zozo123/forgefs/tree/v0.4.0).
+  Opening an older repository: read the [upgrade notes](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#upgrading-a-v021-repository) first.
 
 ## Docs
 
-[Invariants](INVARIANTS.md) · [CLI ABI](CLI_ABI.md) · [Format](FORMAT.md) ·
-[Reference](docs/REFERENCE.md) · [Security](SECURITY.md) · [Contributing](AGENTS.md) ·
-Apache-2.0 · by [Yossi Eliaz](https://github.com/zozo123)
+[Reference](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md) (worked example, [limits](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#limits), [crate map](https://github.com/zozo123/forgefs/blob/main/docs/REFERENCE.md#layout)) · [CLI ABI](CLI_ABI.md) · [Invariants](INVARIANTS.md) · [Format](https://github.com/zozo123/forgefs/blob/main/FORMAT.md) · [Security](https://github.com/zozo123/forgefs/blob/main/SECURITY.md) · [Contributor rules](https://github.com/zozo123/forgefs/blob/main/AGENTS.md).
+Crates: `forge-types` `forge-core` `forge-store` (objects) · `forge-cap` `forge-ns` (authority) · `forge-merge` `forge-protocol` `forge-api` `forge-cli` (integration).
+
+Created by [Yossi Eliaz](https://github.com/zozo123). Apache-2.0, see [LICENSE](LICENSE).
