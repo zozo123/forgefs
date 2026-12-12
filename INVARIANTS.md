@@ -36,7 +36,7 @@ cap         (operation, resource); attenuation ⊆ parent
 | I16 | Tree names are exact UTF-8 bytes: no Unicode normalization or case folding occurs in core identity. |
 | I17 | Repository VERSION gates immutable decoding and is independent of SQLite schema version. Unknown future values fail closed; metadata migrations never rewrite objects or ObjectIds. |
 | I18 | A refused checkin never destroys staged work. A losing CAS forks the completed contribution and retargets the session to it; no failure path silently discards work. A fork stays a reclamation root until it is explicitly resolved -- merged, or retired by `abandon`, which is a deliberate act and not a failure path. |
-| I19 | Every read-write mount carries its OWN pinned base, recorded when the mount is taken. Reads, `ls`, observation checks and checkin through a mount all resolve against that mount's pin, so the mount MODE never decides which ref you read and a mount of one ref never answers out of another's tree. Checkin folds one mount's overlay onto that mount's pin and CASes the ref THAT MOUNT names, from that pin, re-pinning only that mount. A read-only mount carries no pin and resolves live on purpose: that is what makes cross-mount staleness detectable (I9). Re-mounting a path whose overlay was staged against a different spec, or demoting one that holds staged work, is refused, never silently retargeted. |
+| I19 | Every read-write mount carries its OWN pinned base, recorded when the mount is taken. Reads, `ls`, observation checks and checkin through a mount all resolve against that mount's pin, so the mount MODE never decides which ref you read and a mount of one ref never answers out of another's tree. Checkin folds one mount's overlay onto that mount's pin and CASes the ref THAT MOUNT names, from that pin, re-pinning only that mount. A read-only mount carries no pin and resolves live on purpose: that is what makes cross-mount staleness detectable (I9). Repeating the same writable mount with staged rows keeps the original pin. Re-mounting a path whose overlay was staged against a different spec, or demoting one that holds staged work, is refused, never silently retargeted. |
 | I20 | A mount that accepts a write has a verb that can publish it. A read-write mount must name an UNPROTECTED ref holding a commit, so an immutable `oid:` spec, a non-commit ref, and a protected ref are all refused at mount time rather than accepting writes no capability and no verb could ever publish. Protected is decidable once and for all at mount time because `refs.protected` is write-once: only ref CREATION and `seal` ever set it, neither can apply it to a name that already exists, and no CAS touches the column -- so protection can never arrive underneath a live mount. |
 | I21 | A session holding write authority over a mount's base can always reach a terminal state for it: publish, fork, or `abandon`. No sequence of authorised reads may leave every checkin refused. A read-write mount is validated against the same pin its own reads came from, and an observation is validated against the OBSERVING mount's own staged overlay -- the same tree the read resolved through -- so an authorised read can never make the session's work unpublishable; a refusal a re-read cannot clear must name the mount that caused it, not only the observation. |
 | I22 | `Noop` is the one checkin outcome that may never be said over work that exists. A checkin that folds its mount and finds nothing to publish refuses -- exit 1 -- and names every other mount holding staged entries, instead of answering "there was nothing to do" for a session that plainly has something to do. `updated` and `forked` are progress and may legitimately leave another mount staged: under I19 a session holds a pin per writable mount and publishes them one `checkin --mount` at a time, so refusing those too would deny the very escape the refusal advises (I21). I18 forbids the failure path that destroys staged work; I22 forbids the success path that denies it exists, so `checkin` and `abandon` can never disagree about whether a session still holds work. |
@@ -103,10 +103,7 @@ correct behaviour instead. `KNOWN` is now EMPTY: its last row,
 refusal, and the liveness check that filed it now fails the run outright
 instead. That row had been counting two distinct wedges under one name -- the
 protected mount, and a read-back of the session's own staged write that made
-every OTHER mount's checkin permanently stale (I21). Both are fixed; the
-remaining soak divergence is the row-versus-work disagreement recorded under
-"Shape gaps that remain", which reproduces identically on the tree before
-these changes.
+every OTHER mount's checkin permanently stale (I21). Both are fixed.
 
 ## Shape gaps that remain
 
@@ -117,27 +114,15 @@ production here sat in exactly those two blind spots -- #233 because nothing
 said where a read resolves FROM, #326 because nothing said checkin must publish
 or explicitly refuse everything staged. I19-I21 close the first blind spot;
 I22 closes the second, scoped to the `noop` outcome, because `updated` and
-`forked` are progress and may legitimately leave another mount staged. What the
-audit on `docs/invariant-shape-audit` found and these changes do **not** fix,
-stated so it is not mistaken for covered. The observation-epoch gap listed first
-here is now CLOSED: I9 states its epoch, `cas_ref_session` and
-`complete_noop_session` scope `DELETE FROM observations` the way they already
-scoped `DELETE FROM overlay`, and
-`multi_mount_shape.rs::i9_a_checkin_of_one_mount_keeps_every_other_mounts_observations`
-asserts the corrected behaviour (#329). What remains:
+`forked` are progress and may legitimately leave another mount staged.
 
-* **A no-op checkin leaves other mounts' overlay ROWS staged, and `abandon`
-  counts rows.** `#342` scoped I22 to WORK rather than rows, so a `Noop` is
-  legitimate over an overlay that folds to its own mount's base -- but
-  `complete_noop_session` clears only the published mount's rows, while
-  `abandon_session` counts rows across the namespace. So `checkin` can say
-  "nothing to do" and `abandon` can still refuse the same session, which is the
-  disagreement I22's last sentence says cannot happen. Nothing is stranded --
-  checking the other mount in noops it and clears its rows, so the session
-  always finishes -- but the two verbs do disagree, and `model_composition.rs`
-  reproduces it above roughly 20 sequences of 200 steps
-  (`FORGEFS_MODEL_SEQUENCES=20 FORGEFS_MODEL_STEPS=200`). Either `Noop` clears
-  every row it accounted for, or `abandon` counts work the way `checkin` does.
+I22 counts work, not rows (#342). A `Noop` consumes all overlay rows proven to
+reproduce their own mount's pinned tree, so `abandon session` can immediately
+retire the session without a discard. `complete_checked_noop_session` rechecks
+the folds' inputs under the catalog writer transaction before committing
+cleanup (I18). Only the named mount's observation epoch ends (I9, #329).
+See `checkin_staged_work.rs`, `session_atomicity.rs` and the extended model run
+(`FORGEFS_MODEL_SEQUENCES=20 FORGEFS_MODEL_STEPS=200`).
 
 ### Which operations an invariant actually constrains
 

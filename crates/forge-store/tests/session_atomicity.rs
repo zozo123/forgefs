@@ -152,3 +152,38 @@ fn generic_cas_provenance_failure_rolls_back_ref() {
     assert_eq!(meta.get_ref("shared").unwrap().unwrap().oid, oid(1));
     assert!(meta.intro_get(oid(7)).unwrap().is_none());
 }
+
+/// I18/I22: a second writer changes a redundant overlay after the fold.
+/// Even a same-path, same-blob edit must roll back cleanup of both mounts.
+#[test]
+fn noop_rechecks_folded_rows_before_clearing_any_work() {
+    use forge_store::meta::NoopMount;
+    let d = tempdir().unwrap();
+    let db = d.path().join("m.sqlite");
+    let meta = Meta::open(&db).unwrap();
+    seed(&meta, "ns", "shared", oid(1), oid(1));
+    meta.insert_mount("ns", "/w", "ref:shared", "rw", Some(oid(1)))
+        .unwrap();
+    meta.overlay_upsert("ns", "/w", "x", Some(oid(9)), false)
+        .unwrap();
+    let folded = |path| NoopMount {
+        path,
+        spec: "ref:shared",
+        pin: oid(1),
+        rows: meta.overlay_list("ns", path).unwrap(),
+    };
+    let named = folded("/");
+    let other = folded("/w");
+    let writer = Meta::open(&db).unwrap();
+    writer
+        .overlay_upsert("ns", "/w", "x", Some(oid(9)), true)
+        .unwrap();
+
+    assert!(matches!(
+        meta.complete_checked_noop_session("ns", &named, &[other]),
+        Err(forge_types::Error::Busy(_))
+    ));
+    assert_eq!(meta.overlay_list("ns", "/").unwrap(), named.rows);
+    assert!(meta.overlay_list("ns", "/w").unwrap()[0].exec);
+    assert_eq!(meta.observations("ns").unwrap().len(), 1);
+}

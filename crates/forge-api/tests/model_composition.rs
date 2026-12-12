@@ -1049,8 +1049,8 @@ impl World {
             spec: spec.clone(),
             rw,
         });
-        // I8: a read-write mount pins the ref it names, at mount time.
-        if rw {
+        // I19: a repeat over staged work retains its original pin.
+        if rw && s.ov(&path).is_empty() {
             if let SpecM::Ref(r) = &spec {
                 let cid = self.model.refs[r];
                 self.model
@@ -1496,10 +1496,13 @@ impl World {
     /// session at the first checkin of any other mount.
     fn apply_checkin_clear(&mut self, ns: &str, mount: &str, new_base: Option<Cid>) {
         let sm = self.model.sessions.get_mut(ns).expect("session");
-        sm.overlay.remove(mount);
         sm.obs.retain(|(obs_mount, _), _| obs_mount != mount);
         if let Some(cid) = new_base {
+            sm.overlay.remove(mount);
             sm.base.insert(mount.to_string(), cid);
+        } else {
+            // I22: Noop consumed all redundant rows, not other mounts' reads.
+            sm.overlay.clear();
         }
     }
 

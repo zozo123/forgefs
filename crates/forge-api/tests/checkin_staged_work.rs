@@ -238,3 +238,28 @@ fn real_work_in_another_mount_still_refuses_the_noop() {
     ));
     f.abandon_session(&root, &ns, false).unwrap();
 }
+
+/// I22/I9: a Noop accounts for every redundant row, but ends only the
+/// named mount's observation epoch.
+#[test]
+fn noop_consumes_redundant_rows_across_mounts_without_forgetting_reads() {
+    let d = tempdir().unwrap();
+    let f = Forge::init(d.path()).unwrap();
+    let root = f.root_cap().unwrap();
+    f.branch(&root, "main", "shared").unwrap();
+    let ns = f.session_open(&root, "main").unwrap();
+    f.mount(&root, &ns, "/w", "ref:shared", true).unwrap();
+    f.write(&root, &ns, "/w/file", b"same", true).unwrap();
+    f.checkin(&root, &ns, "/w", "seed").unwrap();
+
+    f.write(&root, &ns, "/w/file", b"same", true).unwrap();
+    f.read(&root, &ns, "/w/file").unwrap();
+    f.delete(&root, &ns, "/missing").unwrap();
+    assert!(matches!(
+        f.checkin(&root, &ns, "/", "noop").unwrap(),
+        CasResult::Noop { .. }
+    ));
+    let retired = f.abandon_session(&root, &ns, false).unwrap();
+    assert_eq!(retired.discarded_overlay, 0);
+    assert_eq!(retired.removed_observations, 1);
+}
