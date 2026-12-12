@@ -1,0 +1,22 @@
+# ForgeFS
+
+> Isolated, auditable workspaces for concurrent coding agents. Rust CLI, pre-1.0, by Yossi Eliaz.
+
+Each read-write mount pins its own snapshot. Read-only mounts can follow live refs.
+A checkin that loses the compare-and-swap creates a fork (exit 0). A stale
+observation blocks checkin (exit 4). `forge verify` checks Ed25519-sealed snapshots from disk.
+
+Single node, Unix only. Not a POSIX filesystem, kernel/FUSE mount or Git backend.
+
+## Project
+
+- [ForgeFS](https://zozo123.github.io/forgefs/)
+- [Repository](https://github.com/zozo123/forgefs)
+
+## Documentation on main
+
+- [Quick start](https://raw.githubusercontent.com/zozo123/forgefs/main/README.md)
+- [Reference](https://raw.githubusercontent.com/zozo123/forgefs/main/docs/REFERENCE.md): Two-agent walkthrough, costs and limits.
+- [CLI contract](https://raw.githubusercontent.com/zozo123/forgefs/main/CLI_ABI.md): Output and exit codes.
+- [Invariants](https://raw.githubusercontent.com/zozo123/forgefs/main/INVARIANTS.md): Rules and tests.
+- [Contributor guide](https://raw.githubusercontent.com/zozo123/forgefs/main/AGENTS.md)
