@@ -1,11 +1,17 @@
 # ForgeFS
 
-**Isolated, auditable workspaces for concurrent coding agents. Built in Rust.**
+**Isolated, auditable workspaces for concurrent AI coding agents. Built in Rust; pre-1.0.**
+
+By [Yossi Eliaz](https://github.com/zozo123) · [Site](https://zozo123.github.io/forgefs/) · [Collected works](https://zozo123.github.io/)
 
 Agents work in isolated sessions whose mounts are pinned to a snapshot, and publish by compare-and-swap:
 one agent advances the ref, a loser's work is kept in an explicit fork, and a checkin is refused if
 anything the agent *read* has since moved. Content-addressed (BLAKE3), with ed25519-sealed releases.
 A CLI (or local daemon), not a FUSE mount or a Git backend. For one agent and one checkout, Git is simpler.
+
+Related: [sandboxed-shell](https://github.com/zozo123/sandboxed-shell) runs an agent's shell commands in an
+OpenShell sandbox · [DeltaOS Gym](https://github.com/zozo123/deltaos-gym) grades agent-written Linux and eBPF
+changes and writes a receipt for each reward.
 
 ## Install
 
@@ -65,4 +71,4 @@ Crates: `forge-types` `forge-core` `forge-store` (objects) · `forge-cap` `forge
 
 Sibling: [CrystalFab](https://github.com/zozo123/crystalfab) — the evidence-gated agent factory (liquid inside, crystal out, human promotes).
 
-Created by [Yossi Eliaz](https://github.com/zozo123). Apache-2.0, see [LICENSE](LICENSE).
+Apache-2.0, see [LICENSE](LICENSE).
